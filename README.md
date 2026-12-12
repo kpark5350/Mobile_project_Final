@@ -3,7 +3,7 @@
 ## Team Information
 
 - Team: UG-P09
-- Members: Ki Hyun Park and Ernest Fistik
+- Members: Ki Hyun Park and Ernest Fistik.
 - Project: Project 02
 - Platform: Android
 
