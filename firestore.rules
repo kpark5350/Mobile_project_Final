@@ -1,0 +1,261 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function owns(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function admin() {
+      return signedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid))
+          .data.role == 'admin';
+    }
+
+    function validProfile() {
+      return request.resource.data.name is string &&
+        request.resource.data.name.size() > 0 &&
+        request.resource.data.name.size() <= 80 &&
+        request.resource.data.availableHours is int &&
+        request.resource.data.availableHours >= 1 &&
+        request.resource.data.availableHours <= 8 &&
+        request.resource.data.startHour is int &&
+        request.resource.data.startHour >= 0 &&
+        request.resource.data.startHour +
+          request.resource.data.availableHours <= 24;
+    }
+
+    function validTask() {
+      return request.resource.data.title is string &&
+        request.resource.data.title.size() > 0 &&
+        request.resource.data.title.size() <= 100 &&
+        request.resource.data.deadline is timestamp &&
+        request.resource.data.estimatedHours is number &&
+        request.resource.data.estimatedHours >= 0.5 &&
+        request.resource.data.estimatedHours <= 40 &&
+        request.resource.data.status in ['pending', 'completed'];
+    }
+
+    match /users/{userId} {
+      allow read: if owns(userId);
+
+      allow create: if owns(userId) &&
+        request.resource.data.userId == userId &&
+        request.resource.data.role == 'student' &&
+        validProfile();
+
+      allow update: if owns(userId) &&
+        request.resource.data.userId == userId &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'name',
+            'availableHours',
+            'startHour',
+            'fcmToken'
+          ]) &&
+        validProfile();
+
+      allow delete: if false;
+    }
+
+    match /tasks/{taskId} {
+      allow create: if owns(request.resource.data.userId) &&
+        request.resource.data.taskId == taskId &&
+        validTask();
+
+      allow read, delete: if owns(resource.data.userId);
+
+      allow update: if owns(resource.data.userId) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.taskId == taskId &&
+        validTask();
+    }
+
+    match /studyPlans/{planId} {
+      allow create: if owns(request.resource.data.userId) &&
+        request.resource.data.planId == planId;
+
+      allow read, delete: if owns(resource.data.userId);
+
+      allow update: if owns(resource.data.userId) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.planId == planId;
+    }
+
+    function groupPath(groupId) {
+      return /databases/$(database)/documents/studyGroups/$(groupId);
+    }
+
+    function directoryPath(groupId) {
+      return /databases/$(database)/documents/groupDirectory/$(groupId);
+    }
+
+    function slotPath(slotId) {
+      return /databases/$(database)/documents/roomSlots/$(slotId);
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/resources/$(roomId);
+    }
+
+    function matchesDirectory(group, directory) {
+      return directory.keys().hasOnly([
+          'groupId', 'groupName', 'memberCount', 'capacity', 'createdAt'
+        ]) &&
+        directory.groupId == group.groupId &&
+        directory.groupName == group.groupName &&
+        directory.memberCount == group.memberIds.size() &&
+        directory.capacity == group.capacity &&
+        directory.createdAt == group.createdAt;
+    }
+
+    function validNewGroup(groupId, group) {
+      return group.keys().hasOnly([
+          'groupId', 'groupName', 'creatorId', 'memberIds', 'capacity',
+          'meetingAt', 'roomId', 'roomName', 'bookingKey', 'timerStartedAt',
+          'timerEndsAt', 'createdAt'
+        ]) &&
+        groupId.matches('^[a-f0-9]{64}$') &&
+        group.groupId == groupId && group.creatorId == request.auth.uid &&
+        group.groupName is string && group.groupName.size() > 0 &&
+        group.groupName.size() <= 80 && group.capacity is int &&
+        group.capacity >= 2 && group.capacity <= 30 &&
+        group.memberIds == [request.auth.uid] &&
+        group.meetingAt == null && group.roomId == null &&
+        group.roomName == null && group.bookingKey == null &&
+        group.timerStartedAt == null && group.timerEndsAt == null &&
+        group.createdAt == request.time;
+    }
+
+    function validMembership(before, after) {
+      return after.diff(before).affectedKeys().hasOnly(['memberIds']) &&
+        ((!(request.auth.uid in before.memberIds) &&
+          before.memberIds.size() < before.capacity &&
+          after.memberIds == before.memberIds.concat([request.auth.uid])) ||
+         (request.auth.uid in before.memberIds &&
+          before.creatorId != request.auth.uid &&
+          after.memberIds == before.memberIds.removeAll([request.auth.uid])));
+    }
+
+    function validDirectoryUpdate(groupId, before, after) {
+      let oldGroup = get(groupPath(groupId)).data;
+      let newGroup = getAfter(groupPath(groupId)).data;
+      return after.diff(before).affectedKeys().hasOnly(['memberCount']) &&
+        validMembership(oldGroup, newGroup) &&
+        matchesDirectory(newGroup, after);
+    }
+
+    function validTimer(before, after) {
+      return after.diff(before).affectedKeys().hasOnly([
+          'timerStartedAt', 'timerEndsAt'
+        ]) &&
+        ((after.timerStartedAt == null && after.timerEndsAt == null) ||
+         ((before.timerEndsAt == null || before.timerEndsAt <= request.time) &&
+          after.timerStartedAt == request.time &&
+          after.timerEndsAt is timestamp &&
+          after.timerEndsAt >= request.time + duration.value(24, 'm') &&
+          after.timerEndsAt <= request.time + duration.value(26, 'm')));
+    }
+
+    function validBookingLink(groupId, after) {
+      let slot = getAfter(slotPath(after.bookingKey)).data;
+      let room = get(roomPath(after.roomId)).data;
+      return slot.groupId == groupId && slot.roomId == after.roomId &&
+        slot.startAt == after.meetingAt && after.roomName == room.name;
+    }
+
+    function validBookingChange(groupId, before, after) {
+      return after.diff(before).affectedKeys().hasOnly([
+          'meetingAt', 'roomId', 'roomName', 'bookingKey'
+        ]) &&
+        after.bookingKey != before.bookingKey &&
+        (before.bookingKey == null || !existsAfter(slotPath(before.bookingKey))) &&
+        ((after.bookingKey == null && after.meetingAt == null &&
+          after.roomId == null && after.roomName == null) ||
+         (after.bookingKey is string && after.roomId is string &&
+          after.meetingAt is timestamp &&
+          validBookingLink(groupId, after)));
+    }
+
+    function validSlotCreate(slotId, slot) {
+      let group = get(groupPath(slot.groupId)).data;
+      let after = getAfter(groupPath(slot.groupId)).data;
+      let room = get(roomPath(slot.roomId)).data;
+      return slot.keys().hasOnly(['groupId', 'roomId', 'startAt', 'endAt']) &&
+        group.creatorId == request.auth.uid &&
+        slot.roomId is string && slot.startAt is timestamp &&
+        slotId == slot.roomId + '_' + string(slot.startAt.toMillis()) &&
+        slot.startAt.toMillis() % 3600000 == 0 &&
+        slot.startAt > request.time &&
+        slot.startAt <= request.time + duration.value(8, 'd') &&
+        slot.endAt == slot.startAt + duration.value(1, 'h') &&
+        room.updatedAt is timestamp && room.updatedAt <= request.time &&
+        room.updatedAt > request.time - duration.value(30, 'm') &&
+        room.availability == true && room.occupancy < room.capacity &&
+        group.capacity <= room.capacity &&
+        after.bookingKey == slotId && after.roomId == slot.roomId &&
+        after.meetingAt == slot.startAt && after.roomName == room.name;
+    }
+
+    function validSlotDelete(slotId, slot) {
+      let group = get(groupPath(slot.groupId)).data;
+      let after = getAfter(groupPath(slot.groupId)).data;
+      return group.creatorId == request.auth.uid &&
+        group.bookingKey == slotId && after.bookingKey != slotId;
+    }
+
+    match /groupDirectory/{groupId} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        !exists(groupPath(groupId)) &&
+        validNewGroup(groupId, getAfter(groupPath(groupId)).data) &&
+        matchesDirectory(getAfter(groupPath(groupId)).data, request.resource.data);
+      allow update: if signedIn() &&
+        validDirectoryUpdate(groupId, resource.data, request.resource.data);
+      allow delete: if false;
+    }
+
+    match /studyGroups/{groupId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+      allow create: if signedIn() &&
+        validNewGroup(groupId, request.resource.data) &&
+        !exists(directoryPath(groupId)) &&
+        matchesDirectory(request.resource.data, getAfter(directoryPath(groupId)).data);
+      allow update: if signedIn() &&
+        ((validMembership(resource.data, request.resource.data) &&
+          matchesDirectory(request.resource.data, getAfter(directoryPath(groupId)).data)) ||
+         (resource.data.creatorId == request.auth.uid &&
+          (validTimer(resource.data, request.resource.data) ||
+           validBookingChange(groupId, resource.data, request.resource.data))));
+      allow delete: if false;
+    }
+
+    match /resources/{resourceId} {
+      allow read: if signedIn();
+      allow create, update, delete: if admin();
+    }
+
+    match /roomSlots/{slotId} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && validSlotCreate(slotId, request.resource.data);
+      allow update: if false;
+      allow delete: if signedIn() && validSlotDelete(slotId, resource.data);
+    }
+
+    match /aiRateLimits/{userId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
