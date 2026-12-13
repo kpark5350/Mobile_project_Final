@@ -1,3 +1,4 @@
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:focusnflow/study_scheduler.dart';
 
@@ -7,9 +8,16 @@ void main() {
 
     for (final sample in cases) {
       test(sample.name, () {
-        final sessions = deadlineFirst(sample.tasks, sample.slots);
+        final sessions = deadlineFirst(
+          sample.tasks,
+          sample.slots,
+        );
 
-        final metrics = evaluateSchedule(sample.tasks, sample.slots, sessions);
+        final metrics = evaluateSchedule(
+          sample.tasks,
+          sample.slots,
+          sessions,
+        );
 
         expect(metrics.conflicts, 0);
         expect(metrics.outsideHours, 0);
@@ -28,10 +36,14 @@ void main() {
     test('Duplicate sessions are detected', () {
       final sample = cases.first;
 
-      final metrics = evaluateSchedule(sample.tasks, sample.slots, [
-        const StudySession(0, 0),
-        const StudySession(1, 0),
-      ]);
+      final metrics = evaluateSchedule(
+        sample.tasks,
+        sample.slots,
+        [
+          const StudySession(0, 0),
+          const StudySession(1, 0),
+        ],
+      );
 
       expect(metrics.conflicts, 1);
       expect(metrics.valid, false);
@@ -40,9 +52,13 @@ void main() {
     test('Invalid availability is detected', () {
       final sample = cases.first;
 
-      final metrics = evaluateSchedule(sample.tasks, sample.slots, [
-        StudySession(0, sample.slots.length + 1),
-      ]);
+      final metrics = evaluateSchedule(
+        sample.tasks,
+        sample.slots,
+        [
+          StudySession(0, sample.slots.length + 1),
+        ],
+      );
 
       expect(metrics.outsideHours, 1);
       expect(metrics.valid, false);
@@ -52,11 +68,18 @@ void main() {
       final now = DateTime(2027, 1, 4, 8);
       final meeting = DateTime(2027, 1, 4, 9);
 
-      final slots = createSlots(now, 9, 3, blockedHours: [meeting]);
+      final slots = createSlots(
+        now,
+        9,
+        3,
+        blockedHours: [meeting],
+      );
 
       expect(slots.contains(meeting), false);
-
-      expect(slots.contains(meeting.add(const Duration(minutes: 30))), false);
+      expect(
+        slots.contains(meeting.add(const Duration(minutes: 30))),
+        false,
+      );
     });
 
     test('AI service failure uses fallback', () async {
@@ -71,7 +94,6 @@ void main() {
       );
 
       expect(result.method, 'Deadline-first fallback');
-
       expect(result.baselineMetrics.coverage, 100);
     });
 
@@ -88,7 +110,6 @@ void main() {
       );
 
       expect(result.method, 'Deadline-first fallback');
-
       expect(result.aiMetrics!.conflicts, 1);
     });
 
@@ -98,7 +119,10 @@ void main() {
       final result = await generateStudyPlan(
         tasks: sample.tasks,
         slots: sample.slots,
-        requestAI: () async => deadlineFirst(sample.tasks, sample.slots),
+        requestAI: () async => deadlineFirst(
+          sample.tasks,
+          sample.slots,
+        ),
       );
 
       expect(result.method, 'Gemini AI');
@@ -130,12 +154,17 @@ void main() {
       final result = await generateStudyPlan(
         tasks: sample.tasks,
         slots: sample.slots,
-        requestAI: () async => deadlineFirst(sample.tasks, sample.slots),
+        requestAI: () async => deadlineFirst(
+          sample.tasks,
+          sample.slots,
+        ),
       );
 
       expect(result.method, 'Deadline-first fallback');
-
-      expect(result.baselineMetrics.uncoveredBlocks, greaterThan(0));
+      expect(
+        result.baselineMetrics.uncoveredBlocks,
+        greaterThan(0),
+      );
     });
 
     test('Empty task list produces empty schedule', () {
@@ -154,14 +183,45 @@ void main() {
         ),
       ];
 
-      final slots = [DateTime(2027, 1, 4, 11)];
+      final slots = [
+        DateTime(2027, 1, 4, 11),
+      ];
 
-      final metrics = evaluateSchedule(tasks, slots, [
-        const StudySession(0, 0),
-      ]);
+      final metrics = evaluateSchedule(
+        tasks,
+        slots,
+        [
+          const StudySession(0, 0),
+        ],
+      );
 
       expect(metrics.invalidBlocks, 1);
       expect(metrics.valid, false);
+    });
+
+    test('Empty task list returns full coverage', () {
+      final metrics = evaluateSchedule([], [], []);
+
+      expect(metrics.coverage, 100);
+      expect(metrics.scheduledBlocks, 0);
+      expect(metrics.uncoveredBlocks, 0);
+      expect(metrics.valid, true);
+    });
+
+    test('Disabled AI still generates a baseline schedule', () async {
+      final sample = cases.first;
+
+      final result = await generateStudyPlan(
+        tasks: sample.tasks,
+        slots: sample.slots,
+        enableAI: false,
+        requestAI: () async => [],
+      );
+
+      expect(result.sessions, isNotEmpty);
+      expect(result.aiMetrics, isNull);
+      expect(result.baselineMetrics.coverage, 100);
+      expect(result.method, 'Deadline-first');
     });
   });
 }
