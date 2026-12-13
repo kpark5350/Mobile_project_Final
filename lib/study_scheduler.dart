@@ -1,3 +1,4 @@
+
 import 'dart:math';
 
 class StudyTask {
@@ -20,10 +21,16 @@ class StudySession {
 
   const StudySession(this.task, this.slot);
 
-  Map<String, dynamic> toJson() => {'task': task, 'slot': slot};
+  Map<String, dynamic> toJson() => {
+        'task': task,
+        'slot': slot,
+      };
 
   factory StudySession.fromJson(Map<String, dynamic> json) {
-    return StudySession(json['task'] as int, json['slot'] as int);
+    return StudySession(
+      json['task'] as int,
+      json['slot'] as int,
+    );
   }
 }
 
@@ -44,21 +51,28 @@ class ScheduleMetrics {
     required this.workloadBalance,
   });
 
-  double get coverage =>
-      requiredBlocks == 0 ? 100 : scheduledBlocks / requiredBlocks * 100;
+  double get coverage {
+    return requiredBlocks == 0
+        ? 100
+        : scheduledBlocks / requiredBlocks * 100;
+  }
 
-  int get uncoveredBlocks => max(0, requiredBlocks - scheduledBlocks);
+  int get uncoveredBlocks {
+    return max(0, requiredBlocks - scheduledBlocks);
+  }
 
-  bool get valid => conflicts == 0 && outsideHours == 0 && invalidBlocks == 0;
+  bool get valid {
+    return conflicts == 0 && outsideHours == 0 && invalidBlocks == 0;
+  }
 
   Map<String, dynamic> toJson() => {
-    'coverage': coverage,
-    'conflicts': conflicts,
-    'outsideHours': outsideHours,
-    'invalidBlocks': invalidBlocks,
-    'uncoveredHours': uncoveredBlocks / 2,
-    'workloadBalance': workloadBalance,
-  };
+        'coverage': coverage,
+        'conflicts': conflicts,
+        'outsideHours': outsideHours,
+        'invalidBlocks': invalidBlocks,
+        'uncoveredHours': uncoveredBlocks / 2,
+        'workloadBalance': workloadBalance,
+      };
 }
 
 class ScheduleResult {
@@ -86,20 +100,26 @@ List<DateTime> createSlots(
   final slots = <DateTime>[];
 
   for (var day = 0; day < 7; day++) {
-    final date = DateTime(now.year, now.month, now.day + day, startHour);
+    final date = DateTime(
+      now.year,
+      now.month,
+      now.day + day,
+      startHour,
+    );
 
     for (var block = 0; block < availableHours * 2; block++) {
       final start = date.add(Duration(minutes: block * 30));
-
       final end = start.add(const Duration(minutes: 30));
 
-      final blocked = blockedHours.any(
-        (meeting) =>
-            start.isBefore(meeting.add(const Duration(hours: 1))) &&
-            end.isAfter(meeting),
-      );
+      final isBlocked = blockedHours.any((meeting) {
+        final meetingEnd = meeting.add(const Duration(hours: 1));
 
-      if (!start.isBefore(now) && start.day == date.day && !blocked) {
+        return start.isBefore(meetingEnd) && end.isAfter(meeting);
+      });
+
+      if (!start.isBefore(now) &&
+          start.day == date.day &&
+          !isBlocked) {
         slots.add(start);
       }
     }
@@ -108,10 +128,15 @@ List<DateTime> createSlots(
   return slots;
 }
 
-List<StudySession> deadlineFirst(List<StudyTask> tasks, List<DateTime> slots) {
+List<StudySession> deadlineFirst(
+  List<StudyTask> tasks,
+  List<DateTime> slots,
+) {
   final order = List<int>.generate(tasks.length, (index) => index);
 
-  order.sort((a, b) => tasks[a].deadline.compareTo(tasks[b].deadline));
+  order.sort(
+    (a, b) => tasks[a].deadline.compareTo(tasks[b].deadline),
+  );
 
   final occupied = <int>{};
   final sessions = <StudySession>[];
@@ -122,7 +147,8 @@ List<StudySession> deadlineFirst(List<StudyTask> tasks, List<DateTime> slots) {
     for (var slot = 0; slot < slots.length && remaining > 0; slot++) {
       final end = slots[slot].add(const Duration(minutes: 30));
 
-      if (!occupied.contains(slot) && !end.isAfter(tasks[taskIndex].deadline)) {
+      if (!occupied.contains(slot) &&
+          !end.isAfter(tasks[taskIndex].deadline)) {
         sessions.add(StudySession(taskIndex, slot));
         occupied.add(slot);
         remaining--;
@@ -131,6 +157,7 @@ List<StudySession> deadlineFirst(List<StudyTask> tasks, List<DateTime> slots) {
   }
 
   sessions.sort((a, b) => a.slot.compareTo(b.slot));
+
   return sessions;
 }
 
@@ -189,22 +216,25 @@ ScheduleMetrics evaluateSchedule(
   }
 
   final loads = dailyCounts.values.toList();
+
   final mean = loads.isEmpty
       ? 0.0
       : loads.reduce((a, b) => a + b) / loads.length;
 
-  final deviation = loads.isEmpty
+  final variance = loads.isEmpty
       ? 0.0
-      : sqrt(
-              loads
-                      .map((value) => pow(value - mean, 2))
-                      .reduce((a, b) => a + b) /
-                  loads.length,
-            ) /
-            2;
+      : loads
+              .map((value) => pow(value - mean, 2))
+              .reduce((a, b) => a + b) /
+          loads.length;
+
+  final deviation = sqrt(variance) / 2;
 
   return ScheduleMetrics(
-    requiredBlocks: tasks.fold(0, (sum, task) => sum + task.blocks),
+    requiredBlocks: tasks.fold(
+      0,
+      (sum, task) => sum + task.blocks,
+    ),
     scheduledBlocks: scheduled,
     conflicts: conflicts,
     outsideHours: outside,
@@ -220,7 +250,6 @@ Future<ScheduleResult> generateStudyPlan({
   bool enableAI = true,
 }) async {
   final baseline = deadlineFirst(tasks, slots);
-
   final baselineMetrics = evaluateSchedule(tasks, slots, baseline);
 
   ScheduleMetrics? aiMetrics;
@@ -231,9 +260,11 @@ Future<ScheduleResult> generateStudyPlan({
 
       aiMetrics = evaluateSchedule(tasks, slots, proposed);
 
-      if (aiMetrics.valid &&
+      final isBetterPlan = aiMetrics.valid &&
           aiMetrics.scheduledBlocks >= baselineMetrics.scheduledBlocks &&
-          aiMetrics.uncoveredBlocks == 0) {
+          aiMetrics.uncoveredBlocks == 0;
+
+      if (isBetterPlan) {
         proposed.sort((a, b) => a.slot.compareTo(b.slot));
 
         return ScheduleResult(
@@ -263,8 +294,8 @@ Future<ScheduleResult> generateStudyPlan({
     message: baselineMetrics.uncoveredBlocks > 0
         ? 'Not enough available time. Some work remains unscheduled.'
         : enableAI
-        ? 'The AI plan did not pass validation.'
-        : 'The basic schedule was generated.',
+            ? 'The AI plan did not pass validation.'
+            : 'The basic schedule was generated.',
   );
 }
 
@@ -283,32 +314,63 @@ List<StudyCase> sampleStudyCases() {
     return StudyTask(
       id: name,
       title: name,
-      deadline: DateTime(now.year, now.month, now.day + deadlineDays, 23, 59),
+      deadline: DateTime(
+        now.year,
+        now.month,
+        now.day + deadlineDays,
+        23,
+        59,
+      ),
       blocks: blocks,
     );
   }
 
   return [
-    StudyCase('Normal workload', [
-      task('Math', 2, 4),
-      task('English', 4, 4),
-    ], createSlots(now, 9, 3)),
-    StudyCase('Urgent deadlines', [
-      task('Exam', 0, 4),
-      task('Homework', 1, 4),
-    ], createSlots(now, 9, 3)),
-    StudyCase('Balanced workload', [
-      task('Math', 4, 6),
-      task('Science', 4, 6),
-      task('Reading', 6, 4),
-    ], createSlots(now, 9, 4)),
+    StudyCase(
+      'Normal workload',
+      [
+        task('Math', 2, 4),
+        task('English', 4, 4),
+      ],
+      createSlots(now, 9, 3),
+    ),
+    StudyCase(
+      'Urgent deadlines',
+      [
+        task('Exam', 0, 4),
+        task('Homework', 1, 4),
+      ],
+      createSlots(now, 9, 3),
+    ),
+    StudyCase(
+      'Balanced workload',
+      [
+        task('Math', 4, 6),
+        task('Science', 4, 6),
+        task('Reading', 6, 4),
+      ],
+      createSlots(now, 9, 4),
+    ),
     StudyCase(
       'Group meeting conflict',
-      [task('Project', 2, 8)],
-      createSlots(now, 9, 2, blockedHours: [DateTime(2027, 1, 4, 9)]),
+      [
+        task('Project', 2, 8),
+      ],
+      createSlots(
+        now,
+        9,
+        2,
+        blockedHours: [
+          DateTime(2027, 1, 4, 9),
+        ],
+      ),
     ),
-    StudyCase('Infeasible workload', [
-      task('Final exam', 0, 20),
-    ], createSlots(now, 9, 1)),
+    StudyCase(
+      'Infeasible workload',
+      [
+        task('Final exam', 0, 20),
+      ],
+      createSlots(now, 9, 1),
+    ),
   ];
 }
